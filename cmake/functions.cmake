@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.27...3.31)
+cmake_minimum_required(VERSION 3.31)
 
 #[[
 Set default build type.
@@ -58,8 +58,6 @@ function(wxfb_set_default_compiler_options)
 
   if(NOT arg_SKIP_WARNING_LEVEL)
     wxfb_set_default_compiler_warnings()
-    # FIXME: Internal knowledge that this variable must be passed upwards
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}" PARENT_SCOPE)
   endif()
 
   if(MSVC)
@@ -92,17 +90,14 @@ function(wxfb_set_default_compiler_warnings)
     #       has the side effect that pretty much everything from generator to build type
     #       to binary directory needs to be specified. The usual control ability of especially
     #       the build type gets lost in preset mode.
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
-      string(APPEND CMAKE_CXX_FLAGS " /W4")
-    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-      # This assumes the default Clang frontend and not the MSVC compatible one
-      string(APPEND CMAKE_CXX_FLAGS " -Wall -Wextra -Wpedantic")
-    else()
-      # This assumes GCC
-      string(APPEND CMAKE_CXX_FLAGS " -Wall -Wextra -Wpedantic")
-    endif()
-
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}" PARENT_SCOPE)
+    # The frontend variant describes the supported command line syntax: MSVC is used by cl and clang-cl,
+    # GNU is used by GCC and Clang. Limit the options to C and C++, other languages might not support them.
+    foreach(language IN ITEMS C CXX)
+      add_compile_options(
+        "$<$<AND:$<COMPILE_LANGUAGE:${language}>,$<${language}_COMPILER_FRONTEND_VARIANT:MSVC>>:/W4>"
+        "$<$<AND:$<COMPILE_LANGUAGE:${language}>,$<${language}_COMPILER_FRONTEND_VARIANT:GNU>>:-Wall;-Wextra;-Wpedantic>"
+      )
+    endforeach()
   endif()
 endfunction()
 
@@ -170,14 +165,11 @@ wxfb_create_target_wxwidgets([COMPONENTS <component>...]
 This function must be called after the find_package() call of the wxWidgets library,
 do not use the include(${wxWidgets_USE_FILE}) command when using this function.
 
-The wxWidgets Find Module does not create a target yet but relies on variables,
-this helper function does create a target from the search results of the Find Module.
-Due to the nature of the search results, instead of an imported target, an interface target
-gets created. This has the drawback that this target will be always in global scope,
-so there can be only one library configuration present in a project.
+In module mode the target wxWidgets::wxWidgets of the Find Module is used. In config mode only separate targets
+for each component exist, so an interface target that combines them gets created. In both cases the target is
+in global scope, so there can be only one library configuration present in a project.
 
-In case wxWidgets was found by using config mode, the created targets are used instead. To prevent
-the usage of every present target, especially unused targets that require external libraries,
+To prevent the usage of every present target in config mode, especially unused targets that require external libraries,
 the required components can be specified by <component>. The given components should be identical
 to the components given to the find_package() call.
 
@@ -205,71 +197,36 @@ function(wxfb_create_target_wxwidgets)
   endif()
 
   if(NOT TARGET wxWidgets::wxWidgets)
-    message(DEBUG "Creating target wxWidgets::wxWidgets")
-    add_library(wxWidgets::wxWidgets INTERFACE IMPORTED GLOBAL)
-
-    # To detect if CONFIG mode or MODULE mode was used, test for the presence of all required components
+    # Config mode only creates a separate target for each component, combine the required ones
     set(targets "")
     foreach(component IN LISTS arg_COMPONENTS)
-      message(DEBUG "Checking component: ${component}")
       if(TARGET wx::${component})
-        message(DEBUG "Found target: wx::${component}")
         list(APPEND targets wx::${component})
       endif()
     endforeach()
-
-    list(LENGTH targets targetCount)
-    if(targetCount GREATER 0)
-      message(DEBUG "wxWidgets targets: ${targets}")
-      target_link_libraries(wxWidgets::wxWidgets INTERFACE ${targets})
-    else()
-      message(DEBUG "wxWidgets_INCLUDE_DIRS: ${wxWidgets_INCLUDE_DIRS}")
-      if(wxWidgets_INCLUDE_DIRS)
-        if(wxWidgets_INCLUDE_DIRS_NO_SYSTEM)
-          target_include_directories(wxWidgets::wxWidgets INTERFACE ${wxWidgets_INCLUDE_DIRS})
-        else()
-          target_include_directories(wxWidgets::wxWidgets SYSTEM INTERFACE ${wxWidgets_INCLUDE_DIRS})
-        endif()
-      endif()
-      message(DEBUG "wxWidgets_LIBRARY_DIRS: ${wxWidgets_LIBRARY_DIRS}")
-      if(wxWidgets_LIBRARY_DIRS)
-        target_link_directories(wxWidgets::wxWidgets INTERFACE ${wxWidgets_LIBRARY_DIRS})
-      endif()
-      message(DEBUG "wxWidgets_DEFINITIONS: ${wxWidgets_DEFINITIONS}")
-      if(wxWidgets_DEFINITIONS)
-        target_compile_definitions(wxWidgets::wxWidgets INTERFACE ${wxWidgets_DEFINITIONS})
-      endif()
-      message(DEBUG "wxWidgets_DEFINITIONS_DEBUG: ${wxWidgets_DEFINITIONS_DEBUG}")
-      if(wxWidgets_DEFINITIONS_DEBUG)
-        list(TRANSFORM wxWidgets_DEFINITIONS_DEBUG REPLACE [[^(.+)$]] [[$<$<CONFIG:Debug>:\1>]] OUTPUT_VARIABLE wxWidgets_DEFINITIONS_DEBUG_GENEX)
-        message(DEBUG "wxWidgets_DEFINITIONS_DEBUG_GENEX: ${wxWidgets_DEFINITIONS_DEBUG_GENEX}")
-        target_compile_definitions(wxWidgets::wxWidgets INTERFACE ${wxWidgets_DEFINITIONS_DEBUG_GENEX})
-        unset(wxWidgets_DEFINITIONS_DEBUG_GENEX)
-      endif()
-      message(DEBUG "wxWidgets_CXX_FLAGS: ${wxWidgets_CXX_FLAGS}")
-      if(wxWidgets_CXX_FLAGS)
-        target_compile_options(wxWidgets::wxWidgets INTERFACE ${wxWidgets_CXX_FLAGS})
-      endif()
-      message(DEBUG "wxWidgets_LIBRARIES: ${wxWidgets_LIBRARIES}")
-      if(wxWidgets_LIBRARIES)
-        target_link_libraries(wxWidgets::wxWidgets INTERFACE ${wxWidgets_LIBRARIES})
-      endif()
+    message(DEBUG "wxWidgets targets: ${targets}")
+    if(NOT targets)
+      message(FATAL_ERROR "No wxWidgets targets found for components: ${arg_COMPONENTS}")
     endif()
 
-    if(arg_DISABLE_GUI)
-      target_compile_definitions(wxWidgets::wxWidgets INTERFACE wxUSE_GUI=0)
-    endif()
+    message(DEBUG "Creating target wxWidgets::wxWidgets")
+    add_library(wxWidgets::wxWidgets INTERFACE IMPORTED GLOBAL)
+    target_link_libraries(wxWidgets::wxWidgets INTERFACE ${targets})
+    set(isNewTarget TRUE)
   else()
-    # Assume that if the target is not global it was created by the find module and is an imported library (== not read-only)
+    # The target created by the find module is not global, otherwise it was already processed by a previous call
     get_target_property(isGlobal wxWidgets::wxWidgets IMPORTED_GLOBAL)
-    if(NOT isGlobal)
+    if(isGlobal)
+      set(isNewTarget FALSE)
+    else()
       message(DEBUG "Promoting target wxWidgets::wxWidgets")
       set_target_properties(wxWidgets::wxWidgets PROPERTIES IMPORTED_GLOBAL TRUE)
-
-      if(arg_DISABLE_GUI)
-        target_compile_definitions(wxWidgets::wxWidgets INTERFACE wxUSE_GUI=0)
-      endif()
+      set(isNewTarget TRUE)
     endif()
+  endif()
+
+  if(isNewTarget AND arg_DISABLE_GUI)
+    target_compile_definitions(wxWidgets::wxWidgets INTERFACE wxUSE_GUI=0)
   endif()
 
   if(NOT TARGET wxWidgets::wxrc)
@@ -736,7 +693,7 @@ A target <target>-<name> is added to the default build target to track updates o
 If <folder> is not empty, the created target gets placed into that folder.
 ]]
 function(wxfb_copy_target_resources arg_TARGET arg_NAME arg_FOLDER arg_SOURCE_ITEMS arg_DESTINATION_ITEMS)
-  add_custom_command(OUTPUT ${arg_DESTINATION_ITEMS} COMMENT "${arg_TARGET}: Copying ${arg_NAME}")
+  add_custom_command(OUTPUT ${arg_DESTINATION_ITEMS} COMMENT "${arg_TARGET}: Copying ${arg_NAME}" VERBATIM)
   foreach(src dst IN ZIP_LISTS arg_SOURCE_ITEMS arg_DESTINATION_ITEMS)
     add_custom_command(
       OUTPUT ${arg_DESTINATION_ITEMS}

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.27...3.31)
+cmake_minimum_required(VERSION 3.31)
 
 # Do not change the format of this line! It must stay as-is up to and including the keyword LANGUAGES.
 # External tools parse the version number from this line.
@@ -130,7 +130,7 @@ else()
   endif()
   stash_variable(CMAKE_POLICY_DEFAULT_CMP0177 VALUE NEW)
   stash_variable(BUILD_SHARED_LIBS VALUE ${wxfbTinyxml2SharedLibs})
-  add_subdirectory(third_party/tinyxml2 EXCLUDE_FROM_ALL)
+  add_subdirectory(third_party/tinyxml2 EXCLUDE_FROM_ALL SYSTEM)
   restore_variable(BUILD_SHARED_LIBS)
   restore_variable(CMAKE_POLICY_DEFAULT_CMP0177)
   unset(wxfbTinyxml2SharedLibs)

@@ -4,7 +4,7 @@ This file can be used as top level CMakeLists.txt file to build a wxFormBuilder 
 This file should be added to a new repository, the wxFormBuilder project is required
 for building and should be added as a git submodule.
 ]]
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.31)
 
 project(wxFormBuilderExamplePlugin VERSION 1.0.0 LANGUAGES CXX)
 
