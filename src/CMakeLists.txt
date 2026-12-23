@@ -290,7 +290,7 @@ if(NOT WIN32 AND NOT APPLE)
   )
 endif()
 
-# On Windows the runtime dependency set gets installed after all plugins are known, see wxfb_configure_postbuild.
+# On Windows the runtime dependencies get installed after all plugins are known, see wxfb_configure_postbuild.
 if(APPLE)
   # The libraries are installed into the default location, which is the Frameworks directory of the bundle.
   # The references to them are adjusted afterwards by the bundle fixup step, see wxfb_configure_postbuild.

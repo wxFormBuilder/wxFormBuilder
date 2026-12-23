@@ -34,7 +34,7 @@ macro(wxfb_configure_postbuild)
     # may add additional plugins, this step must therefore run after all plugins are known.
     get_property(wxfbPluginTargets GLOBAL PROPERTY WXFB_PLUGIN_TARGETS)
     get_property(wxfbRuntimeDirectories GLOBAL PROPERTY WXFB_RUNTIME_DIRECTORIES)
-    wxfb_install_windows_runtime_dependencies(wxFormBuilder_dependencies
+    wxfb_install_windows_runtime_dependencies(
       TARGETS
         wxFormBuilder_app
         ${wxfbPluginTargets}

@@ -107,7 +107,7 @@ find_package(Boost 1.71.0 REQUIRED)
 # Libraries found by Find Modules are not necessarily shared imported targets, but provide their library directories,
 # the runtime libraries are expected to be located there. Store them globally, so they are available when the
 # installation is configured by a plugin host.
-set_property(GLOBAL PROPERTY WXFB_RUNTIME_DIRECTORIES ${wxWidgets_LIBRARY_DIRS} ${Boost_LIBRARY_DIRS})
+set_property(GLOBAL PROPERTY WXFB_RUNTIME_DIRECTORIES ${wxWidgets_LIBRARY_DIRS} ${wxWidgets_LIB_DIR} ${Boost_LIBRARY_DIRS})
 
 include(cmake/macos-bundle.cmake)
 include(cmake/macros.cmake)
