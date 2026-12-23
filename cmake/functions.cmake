@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.21...3.31)
+cmake_minimum_required(VERSION 3.27...3.31)
 
 #[[
 Set default build type.
@@ -302,6 +302,9 @@ libraries can be specified with DEFINITIONS and LIBRARIES.
 If no COMPONENTS are specified a single component <name> must exist (XML definition file and code templates) in the
 xml directory inside the root directory, otherwise these files must exist for every component.
 Icon resources are specified with ICONS, the paths must be relative to the icon directory inside the root directory.
+
+The plugin target gets registered in the global property WXFB_PLUGIN_TARGETS, which allows to collect the
+runtime dependencies of all plugins, see wxfb_install_windows_runtime_dependencies().
 ]]
 function(wxfb_add_plugin PLUGIN_NAME)
   set(options "")
@@ -381,10 +384,13 @@ function(wxfb_add_plugin PLUGIN_NAME)
   set_target_properties(wxFormBuilder_plugin_${PLUGIN_NAME} PROPERTIES FOLDER "Plugins/${PLUGIN_NAME}")
   wxfb_target_source_groups(wxFormBuilder_plugin_${PLUGIN_NAME} STRIP_PREFIX "${PLUGIN_DIRECTORY}")
 
+  # Plugins are not linked by the application, so their dependencies must be tracked separately, see wxfb_install_windows_runtime_dependencies()
+  set_property(GLOBAL APPEND PROPERTY WXFB_PLUGIN_TARGETS wxFormBuilder_plugin_${PLUGIN_NAME})
+
   # Do not install the RUNTIME_DEPENDENCIES here, because of the currently defined install locations
-  # they would get installed next to the plugin. Instead, register the dependencies in a RUNTIME_DEPENDENCY_SET
-  # and let the main application install them. This way the dependencies get installed into the locations
-  # defined by the main application.
+  # they would get installed next to the plugin. Instead, let the main application install them, so the dependencies
+  # get installed into the locations defined by the main application. On macOS this is done by using a
+  # common RUNTIME_DEPENDENCY_SET, on Windows by wxfb_install_windows_runtime_dependencies().
   install(TARGETS wxFormBuilder_plugin_${PLUGIN_NAME}
     RUNTIME_DEPENDENCY_SET wxFormBuilder_dependencies
     RUNTIME
@@ -411,6 +417,132 @@ function(wxfb_add_plugin PLUGIN_NAME)
       ICONS ${PLUGIN_ICONS}
     )
   endif()
+endfunction()
+
+
+#[[
+Install the runtime dependencies of targets on Windows.
+
+wxfb_install_windows_runtime_dependencies(TARGETS <target>...
+                                          [DIRECTORIES <directory>...])
+
+Installs the shared libraries required by <target>... into the installation directory of the application.
+<target>... must be executables, shared libraries or module libraries and must exist at the time of the call.
+
+The libraries are searched in the following directories:
+- The directories of all shared imported targets <target>... depend on (TARGET_RUNTIME_DLL_DIRS), this covers
+  packages found in config mode.
+- The additionally specified <directory>...
+- The bin directories below the prefixes defined by the environment variable and the variable CMAKE_PREFIX_PATH.
+  This covers packages found by Find Modules, because these usually don't know the location of the runtime libraries.
+- For MinGW, the directory of the compiler, it contains the libraries of the toolchain and all MSYS2 packages.
+
+The runtime libraries of the compiler and the operating system are not installed, they are expected to be provided
+by the environment.
+]]
+function(wxfb_install_windows_runtime_dependencies)
+  set(options "")
+  set(singleValues "")
+  set(multiValues TARGETS DIRECTORIES)
+  cmake_parse_arguments(arg "${options}" "${singleValues}" "${multiValues}" ${ARGN})
+
+  if(NOT WIN32)
+    message(FATAL_ERROR "wxfb_install_windows_runtime_dependencies() is only supported on Windows")
+  endif()
+  if(DEFINED arg_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR "wxfb_install_windows_runtime_dependencies() got unknown arguments: ${arg_UNPARSED_ARGUMENTS}")
+  endif()
+  if(NOT DEFINED arg_TARGETS)
+    message(FATAL_ERROR "wxfb_install_windows_runtime_dependencies() requires at least one target")
+  endif()
+
+  set(executables "")
+  set(libraries "")
+  set(modules "")
+  set(directories "")
+  foreach(target IN LISTS arg_TARGETS)
+    get_target_property(targetType ${target} TYPE)
+    if(targetType STREQUAL "EXECUTABLE")
+      list(APPEND executables "$<TARGET_FILE:${target}>")
+    elseif(targetType STREQUAL "SHARED_LIBRARY")
+      list(APPEND libraries "$<TARGET_FILE:${target}>")
+    elseif(targetType STREQUAL "MODULE_LIBRARY")
+      list(APPEND modules "$<TARGET_FILE:${target}>")
+    else()
+      message(FATAL_ERROR "${target}: Unsupported target type: ${targetType}")
+    endif()
+    list(APPEND directories "$<TARGET_RUNTIME_DLL_DIRS:${target}>")
+  endforeach()
+
+  list(APPEND directories ${arg_DIRECTORIES})
+  set(prefixPaths "")
+  if(DEFINED ENV{CMAKE_PREFIX_PATH})
+    cmake_path(CONVERT "$ENV{CMAKE_PREFIX_PATH}" TO_CMAKE_PATH_LIST pathList NORMALIZE)
+    list(APPEND prefixPaths ${pathList})
+  endif()
+  if(DEFINED CMAKE_PREFIX_PATH)
+    cmake_path(CONVERT "${CMAKE_PREFIX_PATH}" TO_CMAKE_PATH_LIST pathList NORMALIZE)
+    list(APPEND prefixPaths ${pathList})
+  endif()
+  foreach(prefixPath IN LISTS prefixPaths)
+    list(APPEND directories "${prefixPath}/bin")
+  endforeach()
+  if(MINGW)
+    cmake_path(GET CMAKE_CXX_COMPILER PARENT_PATH compilerDir)
+    list(APPEND directories "${compilerDir}")
+  endif()
+
+  set(preExcludeRegexes
+    [[api-ms-win-.*]]
+    [[ext-ms-.*]]
+    [[kernel32\.dll]]
+  )
+  if(MSVC)
+    # It is expected that the runtime distributables are getting installed along the application
+    list(APPEND preExcludeRegexes
+      [[msvcp.*\.dll]]
+      [[vcruntime.*\.dll]]
+    )
+  elseif(MINGW)
+    list(APPEND preExcludeRegexes
+      [[user32\.dll]]
+      [[msvcrt.*\.dll]]
+    )
+  endif()
+  # CMake versions before 4.3 don't normalize the paths, some use forward slashes, some backward slashes
+  set(postExcludeRegexes [[.*[/\]system32/.*\.dll]])
+
+  # Do not use install(RUNTIME_DEPENDENCY_SET), it passes a generator expression that evaluates to multiple
+  # directories as a single directory, see https://gitlab.kitware.com/cmake/cmake/-/issues/26076
+  install(
+    CODE "
+      block(SCOPE_FOR VARIABLES POLICIES)
+        # The regular expressions match both kinds of path separators, so the new behavior can be used
+        if(POLICY CMP0207)
+          cmake_policy(SET CMP0207 NEW)
+        endif()
+        set(executables [[${executables}]])
+        set(libraries [[${libraries}]])
+        set(modules [[${modules}]])
+        set(directories [[${directories}]])
+        set(preExcludeRegexes [[${preExcludeRegexes}]])
+        set(postExcludeRegexes [[${postExcludeRegexes}]])
+        list(REMOVE_DUPLICATES directories)
+        file(GET_RUNTIME_DEPENDENCIES
+          RESOLVED_DEPENDENCIES_VAR dependencies
+          EXECUTABLES \${executables}
+          LIBRARIES \${libraries}
+          MODULES \${modules}
+          DIRECTORIES \${directories}
+          PRE_EXCLUDE_REGEXES \${preExcludeRegexes}
+          POST_EXCLUDE_REGEXES \${postExcludeRegexes}
+        )
+        foreach(dependency IN LISTS dependencies)
+          file(INSTALL \"\${dependency}\" DESTINATION \"\${CMAKE_INSTALL_PREFIX}/${WXFB_INSTALL_BINDIR}\" TYPE SHARED_LIBRARY)
+        endforeach()
+      endblock()
+    "
+  )
 endfunction()
 
 
