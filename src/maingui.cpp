@@ -284,15 +284,20 @@ int MyApp::OnRun()
         return 6;
     }
 
-    AppData()->NewProject();
+    // Creating the initial project creation results in event dispatch with
+    // synchronous handlers. Defer that until the event loop is running,
+    // or on Wayland the application may not have a mapped main window yet.
+    CallAfter([this]() {
+        AppData()->NewProject();
 
 #ifdef __WXMAC__
-    // document to open on startup
-    if (!m_mac_file_name.IsEmpty()) {
-        if (AppData()->LoadProject(m_mac_file_name))
-            m_frame->InsertRecentProject(m_mac_file_name);
-    }
+        // document to open on startup
+        if (!m_mac_file_name.IsEmpty()) {
+            if (AppData()->LoadProject(m_mac_file_name))
+                m_frame->InsertRecentProject(m_mac_file_name);
+        }
 #endif
+    });
 
     return wxApp::OnRun();
 }
